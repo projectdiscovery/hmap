@@ -281,7 +281,6 @@ func (fdb *FileDB) Set(k, v []byte) error {
 		return ErrItemFiltered
 	}
 
-	fdb.stats.NumberOfItems++
 	return fdb.set(k, v)
 }
 
