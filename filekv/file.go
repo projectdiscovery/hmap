@@ -191,7 +191,7 @@ func (fdb *FileDB) Reset() error {
 
 	// reset the target file
 	_ = fdb.db.Close()
-	fdb.db, err = os.Create(fdb.tmpDbName)
+	fdb.db, err = os.Create(fdb.options.Path)
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,6 @@ func (fdb *FileDB) Set(k, v []byte) error {
 		return ErrItemFiltered
 	}
 
-	fdb.stats.NumberOfItems++
 	return fdb.set(k, v)
 }
 
