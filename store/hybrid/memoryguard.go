@@ -1,11 +1,20 @@
 package hybrid
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 type memoryguard struct {
 	Enabled  bool
 	Interval time.Duration
 	stop     chan bool
+	stopOnce sync.Once
+}
+
+// Stop ends the guard goroutine. It is safe to call more than once.
+func (mg *memoryguard) Stop() {
+	mg.stopOnce.Do(func() { close(mg.stop) })
 }
 
 func (mg *memoryguard) Run(hm *HybridMap) {
@@ -22,7 +31,7 @@ func (mg *memoryguard) Run(hm *HybridMap) {
 }
 
 func stopMemoryGuard(hm *HybridMap) {
-	hm.memoryguard.stop <- true
+	hm.memoryguard.Stop()
 }
 
 func runMemoryGuard(c *HybridMap, ci time.Duration) {

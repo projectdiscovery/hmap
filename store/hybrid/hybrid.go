@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"time"
 
 	"github.com/projectdiscovery/hmap/store/cache"
@@ -76,6 +77,8 @@ type HybridMap struct {
 	diskmap     disk.DB
 	diskmapPath string
 	memoryguard *memoryguard
+	// forceDisk is set by the memory guard from its own goroutine
+	forceDisk atomic.Bool
 }
 
 func New(options Options) (*HybridMap, error) {
@@ -113,6 +116,8 @@ func New(options Options) (*HybridMap, error) {
 	}
 
 	var hm HybridMap
+	hm.options = &options
+	hm.forceDisk.Store(options.MemoryGuardForceDisk)
 	if options.Type == Memory || options.Type == Hybrid {
 		hm.memorymap = cache.New(options.MemoryExpirationTime, options.JanitorTime)
 	}
@@ -173,12 +178,13 @@ func New(options Options) (*HybridMap, error) {
 		runtime.SetFinalizer(&hm, stopMemoryGuard)
 	}
 
-	hm.options = &options
-
 	return &hm, nil
 }
 
 func (hm *HybridMap) Close() error {
+	if hm.memoryguard != nil {
+		hm.memoryguard.Stop()
+	}
 	if hm.diskmap != (disk.DB)(nil) {
 		hm.diskmap.Close()
 	}
@@ -194,7 +200,12 @@ func (hm *HybridMap) Set(k string, v []byte) error {
 	case Hybrid:
 		fallthrough
 	case Memory:
-		if hm.options.MemoryGuardForceDisk {
+		// a memory-only map has no disk to fall back to
+		if hm.forceDisk.Load() && hm.diskmap != (disk.DB)(nil) {
+			// drop the memory copy so a later Get does not return the old value
+			if hm.memorymap != nil {
+				hm.memorymap.Delete(k)
+			}
 			err = hm.diskmap.Set(k, v, hm.options.DiskExpirationTime)
 		} else {
 			hm.memorymap.Set(k, v)
@@ -274,9 +285,5 @@ func (hm *HybridMap) TuneMemory() {
 	// si := sysinfo.Get()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	if m.Alloc >= uint64(hm.options.MaxMemorySize) {
-		hm.options.MemoryGuardForceDisk = true
-	} else {
-		hm.options.MemoryGuardForceDisk = false
-	}
+	hm.forceDisk.Store(m.Alloc >= uint64(hm.options.MaxMemorySize))
 }
