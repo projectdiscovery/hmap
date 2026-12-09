@@ -86,5 +86,6 @@ func (f *FileDB) MergeReader(reader io.Reader) (uint, error) {
 		count++
 		f.stats.NumberOfAddedItems++
 	}
-	return count, nil
+	// a line longer than BufferSize ends the scan early
+	return count, sc.Err()
 }

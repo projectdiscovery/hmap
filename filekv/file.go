@@ -96,6 +96,10 @@ func (fdb *FileDB) Process() error {
 	default:
 		maxItems = MaxItems
 	}
+	// the filters cannot be sized for zero items (an empty input is valid)
+	if maxItems == 0 {
+		maxItems = 1
+	}
 
 	// size the filter according to the number of input items
 	switch fdb.options.Dedupe {
@@ -137,6 +141,9 @@ func (fdb *FileDB) Process() error {
 	for sc.Scan() {
 		_ = fdb.Set(sc.Bytes(), nil)
 	}
+	// a line longer than BufferSize stops the scan: report it instead of
+	// silently dropping the rest of the input
+	scanErr := sc.Err()
 
 	_ = fdb.tmpDb.Close()
 
@@ -157,7 +164,7 @@ func (fdb *FileDB) Process() error {
 		_ = os.RemoveAll(fdb.ddbName)
 	}
 
-	return nil
+	return scanErr
 }
 
 // Reset the db
@@ -319,5 +326,5 @@ func (fdb *FileDB) Scan(handler func([]byte, []byte) error) error {
 			return err
 		}
 	}
-	return nil
+	return sc.Err()
 }

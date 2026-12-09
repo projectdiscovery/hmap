@@ -139,8 +139,17 @@ func (c *cacheMemory) Scan(f func([]byte, []byte) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	now := time.Now().UnixNano()
 	for k, item := range c.Items {
-		if f([]byte(k), item.Object.([]byte)) != nil {
+		// expired items are gone, as for Get and CloneItems
+		if item.Expiration > 0 && now > item.Expiration {
+			continue
+		}
+		value, ok := item.Object.([]byte)
+		if !ok {
+			continue
+		}
+		if f([]byte(k), value) != nil {
 			break
 		}
 	}
