@@ -13,7 +13,7 @@ func TestMemoryMapForceDiskWithoutDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hm.Close()
+	defer func() { _ = hm.Close() }()
 	if err := hm.Set("k", []byte("v")); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestHybridForceDiskReplacesMemoryCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hm.Close()
+	defer func() { _ = hm.Close() }()
 	if err := hm.Set("k", []byte("old")); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestMemoryGuardRace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hm.Close()
+	defer func() { _ = hm.Close() }()
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
 		wg.Add(1)
