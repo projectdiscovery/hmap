@@ -85,7 +85,14 @@ func (c *cacheMemory) refresh(k string) bool {
 	if !found {
 		return false
 	}
+	// nothing to slide when the cache has no default expiration, and items
+	// stored without an expiration must stay non-expiring
+	if c.DefaultExpiration <= 0 || item.Expiration == 0 {
+		return true
+	}
 	item.Expiration = time.Now().Add(c.DefaultExpiration).UnixNano()
+	// item is a copy, so store it back for the new expiration to take effect
+	c.Items[k] = item
 	return true
 }
 
