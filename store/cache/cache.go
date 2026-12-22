@@ -43,15 +43,18 @@ func (c *cacheMemory) SetWithExpiration(k string, x interface{}, d time.Duration
 
 func (c *cacheMemory) set(k string, x interface{}, d time.Duration) {
 	var e int64
+	var ttl time.Duration
 	if d == DefaultExpiration {
 		d = c.DefaultExpiration
 	}
 	if d > 0 {
 		e = time.Now().Add(d).UnixNano()
+		ttl = d
 	}
 	c.Items[k] = Item{
 		Object:     x,
 		Expiration: e,
+		ttl:        ttl,
 	}
 }
 
@@ -85,12 +88,12 @@ func (c *cacheMemory) refresh(k string) bool {
 	if !found {
 		return false
 	}
-	// nothing to slide when the cache has no default expiration, and items
-	// stored without an expiration must stay non-expiring
-	if c.DefaultExpiration <= 0 || item.Expiration == 0 {
+	// nothing to slide for items stored without an expiration, which must
+	// stay non-expiring; others slide by the duration they were stored with
+	if item.ttl <= 0 || item.Expiration == 0 {
 		return true
 	}
-	item.Expiration = time.Now().Add(c.DefaultExpiration).UnixNano()
+	item.Expiration = time.Now().Add(item.ttl).UnixNano()
 	// item is a copy, so store it back for the new expiration to take effect
 	c.Items[k] = item
 	return true
