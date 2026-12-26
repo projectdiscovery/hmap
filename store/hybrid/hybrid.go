@@ -79,6 +79,7 @@ type HybridMap struct {
 	memoryguard *memoryguard
 	// forceDisk is set by the memory guard from its own goroutine
 	forceDisk atomic.Bool
+	keyLocks  keyLocks
 }
 
 func New(options Options) (*HybridMap, error) {
@@ -198,6 +199,7 @@ func (hm *HybridMap) Set(k string, v []byte) error {
 	var err error
 	switch hm.options.Type {
 	case Hybrid:
+		defer hm.keyLocks.lock(k)()
 		fallthrough
 	case Memory:
 		// a memory-only map has no disk to fall back to
@@ -226,8 +228,13 @@ func (hm *HybridMap) Get(k string) ([]byte, bool) {
 		}
 		return []byte{}, ok
 	case Hybrid:
-		v, ok := hm.memorymap.Get(k)
-		if ok {
+		if v, ok := hm.memorymap.Get(k); ok {
+			return v.([]byte), ok
+		}
+		// A Set or Del between the disk read and the memory write below would
+		// be undone by the older value from disk.
+		defer hm.keyLocks.lock(k)()
+		if v, ok := hm.memorymap.Get(k); ok {
 			return v.([]byte), ok
 		}
 		vm, err := hm.diskmap.Get(k)
@@ -249,6 +256,7 @@ func (hm *HybridMap) Del(key string) error {
 	case Memory:
 		hm.memorymap.Delete(key)
 	case Hybrid:
+		defer hm.keyLocks.lock(key)()
 		hm.memorymap.Delete(key)
 		return hm.diskmap.Del(key)
 	case Disk:
