@@ -59,6 +59,9 @@ func (c *cacheMemory) Set(k string, x interface{}) {
 	c.SetWithExpiration(k, x, c.DefaultExpiration)
 }
 
+// Get returns the item stored under k unless it has expired. With an OnEvicted
+// handler an expired item is still returned until DeleteExpired has handed it
+// over, so that a caller moving evicted items elsewhere can still find it.
 func (c *cacheMemory) Get(k string) (interface{}, bool) {
 	c.mu.RLock()
 	item, found := c.Items[k]
@@ -66,11 +69,9 @@ func (c *cacheMemory) Get(k string) (interface{}, bool) {
 		c.mu.RUnlock()
 		return nil, false
 	}
-	if item.Expiration > 0 {
-		if time.Now().UnixNano() > item.Expiration {
-			c.mu.RUnlock()
-			return nil, false
-		}
+	if item.Expired() && c.onEvicted == nil {
+		c.mu.RUnlock()
+		return nil, false
 	}
 	c.mu.RUnlock()
 	c.refresh(k)
@@ -109,23 +110,30 @@ func (c *cacheMemory) delete(k string) (interface{}, bool) {
 	return nil, false
 }
 
-// Delete all expired items from the cache.
+// Delete all expired items from the cache. An item is dropped only after the
+// OnEvicted handler has returned for it, and stays if it was set again
+// meanwhile, even if the new value has expired too: the handler has not seen it.
 func (c *cacheMemory) DeleteExpired() {
-	var evictedItems []keyAndValue
-	now := time.Now().UnixNano()
-	c.mu.Lock()
+	var expired []keyAndValue
+	c.mu.RLock()
+	onEvicted := c.onEvicted
 	for k, v := range c.Items {
-		// "Inlining" of expired
-		if v.Expiration > 0 && now > v.Expiration {
-			ov, evicted := c.delete(k)
-			if evicted {
-				evictedItems = append(evictedItems, keyAndValue{k, ov})
-			}
+		if v.Expired() {
+			expired = append(expired, keyAndValue{k, v.Object, v.Expiration})
 		}
 	}
-	c.mu.Unlock()
-	for _, v := range evictedItems {
-		c.onEvicted(v.key, v.value)
+	c.mu.RUnlock()
+	if onEvicted != nil {
+		for _, v := range expired {
+			onEvicted(v.key, v.value)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, v := range expired {
+		if item, found := c.Items[v.key]; found && item.Expiration == v.expiration {
+			delete(c.Items, v.key)
+		}
 	}
 }
 
@@ -139,10 +147,9 @@ func (c *cacheMemory) Scan(f func([]byte, []byte) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := time.Now().UnixNano()
 	for k, item := range c.Items {
-		// expired items are gone, as for Get and CloneItems
-		if item.Expiration > 0 && now > item.Expiration {
+		// expired items are gone, unless they still wait for OnEvicted, as for Get
+		if item.Expired() && c.onEvicted == nil {
 			continue
 		}
 		value, ok := item.Object.([]byte)
