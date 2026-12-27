@@ -208,6 +208,11 @@ func (ldb *LevelDB) Scan(scannerOpt ScannerOptions) error {
 		if offset := []byte(scannerOpt.Offset); bytes.Compare(offset, keyRange.Start) > 0 {
 			keyRange.Start = offset
 		}
+		// an offset past the prefix range leaves nothing to scan, and goleveldb
+		// panics on a range whose start is after its limit
+		if keyRange.Limit != nil && bytes.Compare(keyRange.Start, keyRange.Limit) >= 0 {
+			return nil
+		}
 	}
 	iter := ldb.db.NewIterator(keyRange, nil)
 

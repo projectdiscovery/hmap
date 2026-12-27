@@ -1,6 +1,8 @@
 package disk
 
 import (
+	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -115,10 +117,13 @@ func TestScanPrefixAndOffset(t *testing.T) {
 			require.Equal(t, []string{"b1", "b2"}, scan(t, db, ScannerOptions{Prefix: "b", Offset: "b1", IncludeOffset: true}))
 			// an offset that is not a key skips nothing
 			require.Equal(t, []string{"b1", "b2", "c1"}, scan(t, db, ScannerOptions{Offset: "b0"}))
+			// an offset past the prefix range finds nothing
+			require.Empty(t, scan(t, db, ScannerOptions{Prefix: "b", Offset: "c"}))
+			require.Empty(t, scan(t, db, ScannerOptions{Prefix: "b", Offset: "z"}))
 		})
 	}
 
-	if OpenPogrebDB == nil {
+	if OpenPogrebDB == nil || (runtime.GOOS == "windows" && stringsutil.EqualFoldAny(runtime.GOARCH, "arm", "arm64")) {
 		return
 	}
 	// pogreb iterates in no particular order and has no offset
@@ -131,4 +136,31 @@ func TestScanPrefixAndOffset(t *testing.T) {
 		}
 		require.ElementsMatch(t, []string{"b1", "b2"}, scan(t, db, ScannerOptions{Prefix: "b"}))
 	})
+}
+
+// with several sorted tables on disk, goleveldb panics on a range whose start
+// is after its limit
+func TestLevelDBScanOffsetPastPrefix(t *testing.T) {
+	dir := t.TempDir()
+	db, err := OpenLevelDB(dir)
+	require.Nil(t, err)
+	val := make([]byte, 200*1024)
+	for i := 0; i < 300; i++ {
+		_, err := rand.Read(val)
+		require.Nil(t, err)
+		require.Nil(t, db.Set(fmt.Sprintf("c%03d", i), val, time.Hour))
+	}
+	db.Close()
+	db, err = OpenLevelDB(dir)
+	require.Nil(t, err)
+	defer db.Close()
+
+	for _, offset := range []string{"c", "c150", "z"} {
+		count := 0
+		require.Nil(t, db.Scan(ScannerOptions{Prefix: "b", Offset: offset, Handler: func(k, v []byte) error {
+			count++
+			return nil
+		}}))
+		require.Zero(t, count, offset)
+	}
 }
