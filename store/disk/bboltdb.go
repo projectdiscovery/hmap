@@ -164,16 +164,12 @@ func (b *BBoltDB) Del(key string) error {
 
 // Scan - iterate over the whole store using the handler function
 func (b *BBoltDB) Scan(scannerOpt ScannerOptions) error {
-	valid := func(k []byte) bool {
-		if k == nil {
-			return false
-		}
-
-		if scannerOpt.Prefix != "" && !bytes.HasPrefix(k, []byte(scannerOpt.Prefix)) {
-			return false
-		}
-
-		return true
+	// keys are sorted, so start at the offset or at the first key with the
+	// prefix, whichever comes later, and stop at the first key without the
+	// prefix
+	start := scannerOpt.Prefix
+	if scannerOpt.Offset > start {
+		start = scannerOpt.Offset
 	}
 	return b.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(b.BucketName))
@@ -181,13 +177,23 @@ func (b *BBoltDB) Scan(scannerOpt ScannerOptions) error {
 			return errors.New("bucket not found")
 		}
 		c := b.Cursor()
-		for key, val := c.First(); key != nil; key, val = c.Next() {
+		key, val := c.First()
+		if start != "" {
+			key, val = c.Seek([]byte(start))
+		}
+		for ; key != nil; key, val = c.Next() {
+			if scannerOpt.Prefix != "" && !bytes.HasPrefix(key, []byte(scannerOpt.Prefix)) {
+				break
+			}
+			if !scannerOpt.IncludeOffset && scannerOpt.Offset != "" && string(key) == scannerOpt.Offset {
+				continue
+			}
 			parts := bytes.SplitN(val, []byte(expSeparator), 2)
 			data := val
 			if len(parts) == 2 {
 				data = parts[1]
 			}
-			if !valid(key) || scannerOpt.Handler(key, data) != nil {
+			if scannerOpt.Handler(key, data) != nil {
 				break
 			}
 		}

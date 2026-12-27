@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/syndtr/goleveldb/leveldb"
-	"github.com/syndtr/goleveldb/leveldb/iterator"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -195,33 +194,36 @@ func (ldb *LevelDB) Del(key string) error {
 
 // Scan - iterate over the whole store using the handler function
 func (ldb *LevelDB) Scan(scannerOpt ScannerOptions) error {
-	var iter iterator.Iterator
-
-	if scannerOpt.Offset == "" {
-		iter = ldb.db.NewIterator(nil, nil)
-	} else {
-		iter = ldb.db.NewIterator(&util.Range{Start: []byte(scannerOpt.Offset)}, nil)
-		if !scannerOpt.IncludeOffset {
-			iter.Next()
+	// keys are sorted, so start at the offset or at the first key with the
+	// prefix, whichever comes later, and stop after the last key with the
+	// prefix
+	var keyRange *util.Range
+	if scannerOpt.Prefix != "" {
+		keyRange = util.BytesPrefix([]byte(scannerOpt.Prefix))
+	}
+	if scannerOpt.Offset != "" {
+		if keyRange == nil {
+			keyRange = &util.Range{}
+		}
+		if offset := []byte(scannerOpt.Offset); bytes.Compare(offset, keyRange.Start) > 0 {
+			keyRange.Start = offset
+		}
+		// an offset past the prefix range leaves nothing to scan, and goleveldb
+		// panics on a range whose start is after its limit
+		if keyRange.Limit != nil && bytes.Compare(keyRange.Start, keyRange.Limit) >= 0 {
+			return nil
 		}
 	}
-
-	valid := func(k []byte) bool {
-		if k == nil {
-			return false
-		}
-
-		if scannerOpt.Prefix != "" && !bytes.HasPrefix(k, []byte(scannerOpt.Prefix)) {
-			return false
-		}
-
-		return true
-	}
+	iter := ldb.db.NewIterator(keyRange, nil)
 
 	for iter.Next() {
 		key := iter.Key()
+		// the offset may not be a key, or not the first key in the range
+		if !scannerOpt.IncludeOffset && scannerOpt.Offset != "" && string(key) == scannerOpt.Offset {
+			continue
+		}
 		val := bytes.SplitN(iter.Value(), []byte(";"), 2)[1]
-		if !valid(key) || scannerOpt.Handler(key, val) != nil {
+		if scannerOpt.Handler(key, val) != nil {
 			break
 		}
 	}
