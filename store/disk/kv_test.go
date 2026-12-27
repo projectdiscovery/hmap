@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/projectdiscovery/hmap/filekv"
 	fileutil "github.com/projectdiscovery/utils/file"
@@ -74,4 +75,60 @@ func TestFileKV(t *testing.T) {
 		return nil
 	})
 	require.Equalf(t, 3, count, "wanted 3 but got %d", count)
+}
+
+func TestScanPrefixAndOffset(t *testing.T) {
+	keys := []string{"a1", "b1", "b2", "c1"}
+	scan := func(t *testing.T, db DB, opt ScannerOptions) []string {
+		var got []string
+		opt.Handler = func(k, v []byte) error {
+			require.Equal(t, "v"+string(k), string(v))
+			got = append(got, string(k))
+			return nil
+		}
+		require.Nil(t, db.Scan(opt))
+		return got
+	}
+
+	sorted := map[string]func(dir string) (DB, error){
+		"leveldb": func(dir string) (DB, error) { return OpenLevelDB(dir) },
+		"bbolt": func(dir string) (DB, error) {
+			db, err := OpenBoltDBB(filepath.Join(dir, "bbolt"))
+			if err == nil {
+				db.BucketName = "test"
+			}
+			return db, err
+		},
+		"buntdb": func(dir string) (DB, error) { return OpenBuntDB(filepath.Join(dir, "buntdb")) },
+	}
+	for name, open := range sorted {
+		t.Run(name, func(t *testing.T) {
+			db, err := open(t.TempDir())
+			require.Nil(t, err)
+			defer db.Close()
+			for _, k := range keys {
+				require.Nil(t, db.Set(k, []byte("v"+k), time.Hour))
+			}
+
+			require.Equal(t, []string{"b1", "b2"}, scan(t, db, ScannerOptions{Prefix: "b"}))
+			require.Equal(t, []string{"b2"}, scan(t, db, ScannerOptions{Prefix: "b", Offset: "b1"}))
+			require.Equal(t, []string{"b1", "b2"}, scan(t, db, ScannerOptions{Prefix: "b", Offset: "b1", IncludeOffset: true}))
+			// an offset that is not a key skips nothing
+			require.Equal(t, []string{"b1", "b2", "c1"}, scan(t, db, ScannerOptions{Offset: "b0"}))
+		})
+	}
+
+	if OpenPogrebDB == nil {
+		return
+	}
+	// pogreb iterates in no particular order and has no offset
+	t.Run("pogreb", func(t *testing.T) {
+		db, err := OpenPogrebDB(t.TempDir())
+		require.Nil(t, err)
+		defer db.Close()
+		for _, k := range keys {
+			require.Nil(t, db.Set(k, []byte("v"+k), time.Hour))
+		}
+		require.ElementsMatch(t, []string{"b1", "b2"}, scan(t, db, ScannerOptions{Prefix: "b"}))
+	})
 }

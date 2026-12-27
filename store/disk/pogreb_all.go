@@ -180,18 +180,6 @@ func (pdb *PogrebDB) Del(key string) error {
 
 // Scan - iterate over the whole store using the handler function
 func (pdb *PogrebDB) Scan(scannerOpt ScannerOptions) error {
-	valid := func(k []byte) bool {
-		if k == nil {
-			return false
-		}
-
-		if scannerOpt.Prefix != "" && !bytes.HasPrefix(k, []byte(scannerOpt.Prefix)) {
-			return false
-		}
-
-		return true
-	}
-
 	it := pdb.db.Items()
 	for {
 		key, val, err := it.Next()
@@ -201,9 +189,14 @@ func (pdb *PogrebDB) Scan(scannerOpt ScannerOptions) error {
 		if err != nil {
 			return err
 		}
+		// pogreb returns the keys in no particular order, so a key without
+		// the prefix does not end the scan
+		if scannerOpt.Prefix != "" && !bytes.HasPrefix(key, []byte(scannerOpt.Prefix)) {
+			continue
+		}
 		parts := bytes.SplitN(val, []byte(expSeparator), 2)
 		_, data := parts[0], parts[1]
-		if !valid(key) || scannerOpt.Handler(key, data) != nil {
+		if scannerOpt.Handler(key, data) != nil {
 			break
 		}
 	}
