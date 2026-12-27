@@ -80,30 +80,34 @@ func (b *BBoltDB) MSet(data map[string][]byte) error {
 
 func (b *BBoltDB) get(k string) ([]byte, error) {
 	var data []byte
-	delete := false
+	expired := false
 
-	return data, b.db.Update(func(tx *bolt.Tx) error {
+	err := b.db.Update(func(tx *bolt.Tx) error {
 		b, err := tx.CreateBucketIfNotExists([]byte(b.BucketName))
 		if err != nil {
 			return err
 		}
-		data = b.Get([]byte(k))
-		if data == nil {
+		item := b.Get([]byte(k))
+		if item == nil {
 			return ErrNoData
 		}
-		parts := bytes.SplitN(data, []byte(expSeparator), 2)
+		parts := bytes.SplitN(item, []byte(expSeparator), 2)
 		expires, actual := parts[0], parts[1]
 		if exp, _ := strconv.Atoi(string(expires)); exp > 0 && int(time.Now().Unix()) >= exp {
-			delete = true
-		}
-		data = actual
-
-		if delete {
+			expired = true
 			return b.Delete([]byte(k))
 		}
-
+		// the value is only valid during the transaction
+		data = bytes.Clone(actual)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if expired {
+		return nil, ErrNoData
+	}
+	return data, nil
 }
 
 // Get - fetches the value of the specified k
@@ -127,13 +131,25 @@ func (b *BBoltDB) MGet(keys []string) [][]byte {
 
 // TTL - returns the time to live of the specified key's value
 func (b *BBoltDB) TTL(key string) int64 {
-	item, err := b.get(key)
+	var exp int
+	err := b.db.View(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket([]byte(b.BucketName))
+		if bucket == nil {
+			return ErrNoData
+		}
+		item := bucket.Get([]byte(key))
+		if item == nil {
+			return ErrNoData
+		}
+		// read the expiration from the stored value, which still has it
+		parts := bytes.SplitN(item, []byte(expSeparator), 2)
+		exp, _ = strconv.Atoi(string(parts[0]))
+		return nil
+	})
 	if err != nil {
 		return -2
 	}
 
-	parts := bytes.SplitN(item, []byte(expSeparator), 2)
-	exp, _ := strconv.Atoi(string(parts[0]))
 	if exp == 0 {
 		return -1
 	}
