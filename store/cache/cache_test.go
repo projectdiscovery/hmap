@@ -20,3 +20,16 @@ func TestScanSkipsExpired(t *testing.T) {
 		t.Errorf("scanned %v, want [kept]", keys)
 	}
 }
+
+func TestGetRefreshesExpiration(t *testing.T) {
+	c := New(80*time.Millisecond, 0)
+	c.Set("hot", []byte("value"))
+	time.Sleep(50 * time.Millisecond)
+	if _, ok := c.Get("hot"); !ok {
+		t.Fatal("item expired before first read")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if v, ok := c.Get("hot"); !ok || string(v.([]byte)) != "value" {
+		t.Fatal("item did not have its expiration extended on read")
+	}
+}

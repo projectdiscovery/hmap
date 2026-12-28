@@ -86,7 +86,10 @@ func (c *cacheMemory) refresh(k string) bool {
 	if !found {
 		return false
 	}
-	item.Expiration = time.Now().Add(c.DefaultExpiration).UnixNano()
+	if item.Expiration > 0 && c.DefaultExpiration > 0 {
+		item.Expiration = time.Now().Add(c.DefaultExpiration).UnixNano()
+		c.Items[k] = item
+	}
 	return true
 }
 
