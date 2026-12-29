@@ -1,6 +1,7 @@
 package hybrid
 
 import (
+	"errors"
 	"runtime"
 	"sync"
 	"testing"
@@ -80,3 +81,67 @@ func TestCloseStopsMemoryGuard(t *testing.T) {
 		t.Errorf("goroutines: %d before, %d after Close", before, after)
 	}
 }
+
+// A key whose value moved back to memory is scanned once, with the memory value,
+// not a second time with the older copy that is still on disk.
+func TestHybridScanSkipsOlderDiskCopy(t *testing.T) {
+	hm, err := New(Options{Type: Hybrid, DBType: LevelDB, Path: t.TempDir(), Cleanup: true, MemoryExpirationTime: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hm.Close() }()
+	hm.forceDisk.Store(true)
+	if err := hm.Set("k", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := hm.Set("loaded", []byte("from-disk")); err != nil {
+		t.Fatal(err)
+	}
+	hm.forceDisk.Store(false)
+	if err := hm.Set("k", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	// loads the key into memory, its disk copy stays
+	if _, ok := hm.Get("loaded"); !ok {
+		t.Fatal("loaded not found")
+	}
+
+	got := map[string][]string{}
+	hm.Scan(func(k, v []byte) error {
+		got[string(k)] = append(got[string(k)], string(v))
+		return nil
+	})
+	if len(got["k"]) != 1 || got["k"][0] != "new" {
+		t.Errorf("k scanned as %q, want [new]", got["k"])
+	}
+	if len(got["loaded"]) != 1 {
+		t.Errorf("loaded scanned %d times, want once", len(got["loaded"]))
+	}
+}
+
+// A handler that stops the scan in memory stops it, the disk is not scanned after it.
+func TestHybridScanStopsOnHandlerError(t *testing.T) {
+	hm, err := New(Options{Type: Hybrid, DBType: LevelDB, Path: t.TempDir(), Cleanup: true, MemoryExpirationTime: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hm.Close() }()
+	hm.forceDisk.Store(true)
+	if err := hm.Set("on-disk", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	hm.forceDisk.Store(false)
+	if err := hm.Set("in-memory", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	hm.Scan(func(k, v []byte) error {
+		calls++
+		return errStopScan
+	})
+	if calls != 1 {
+		t.Errorf("handler called %d times after it asked to stop, want 1", calls)
+	}
+}
+
+var errStopScan = errors.New("stop")
