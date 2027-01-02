@@ -271,8 +271,29 @@ func (hm *HybridMap) Scan(f func([]byte, []byte) error) {
 	case Memory:
 		hm.memorymap.Scan(f)
 	case Hybrid:
-		hm.memorymap.Scan(f)
-		_ = hm.diskmap.Scan(disk.ScannerOptions{Handler: f})
+		// A key can be both in memory and on disk: Get copies a value from disk to
+		// memory and Set writes a new one to memory, and both leave the disk copy
+		// in place. The memory value is the current one, so the disk copy of such a
+		// key is skipped. A handler that stops the scan stops it on disk too.
+		inMemory := make(map[string]struct{})
+		stopped := false
+		hm.memorymap.Scan(func(k, v []byte) error {
+			inMemory[string(k)] = struct{}{}
+			if err := f(k, v); err != nil {
+				stopped = true
+				return err
+			}
+			return nil
+		})
+		if stopped {
+			return
+		}
+		_ = hm.diskmap.Scan(disk.ScannerOptions{Handler: func(k, v []byte) error {
+			if _, ok := inMemory[string(k)]; ok {
+				return nil
+			}
+			return f(k, v)
+		}})
 	case Disk:
 		_ = hm.diskmap.Scan(disk.ScannerOptions{Handler: f})
 	}
